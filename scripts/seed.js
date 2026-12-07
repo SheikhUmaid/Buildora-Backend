@@ -1,5 +1,5 @@
 /**
- * Seeds demo data. WARNING: wipes the Buildora collections in the configured database.
+ * Seeds demo data. WARNING: wipes the Biltora collections in the configured database.
  *   npm run seed
  *
  * Logins created:

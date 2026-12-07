@@ -1,12 +1,12 @@
 {
-  "name": "buildora-backend",
+  "name": "biltora-backend",
   "version": "1.0.0",
-  "description": "Buildora API - construction site progress tracking for clients, engineers and laborers",
+  "description": "Biltora API - construction site progress tracking for clients, engineers and laborers",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "dev": "node --watch --watch-path=src --watch-path=.env src/server.js",
     "seed": "node scripts/seed.js"
   },
   "engines": {

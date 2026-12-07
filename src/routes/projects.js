@@ -6,6 +6,7 @@ import { upload, fileUrl, deleteUploads } from '../middleware/upload.js';
 import { loadProject, projectForActor, visibleProjectsFilter, assertObjectId } from '../services/access.js';
 import { notify } from '../services/notify.js';
 import { uniqueInviteCode, openRequestCounts, PUBLIC_USER_FIELDS, CLIENT_FIELDS } from '../services/projects.js';
+import { projectQuota, requireProjectQuota } from '../services/billing.js';
 import { validate, toBool, badRequest, notFound, conflict } from '../utils/http.js';
 
 const router = Router();
@@ -56,7 +57,14 @@ router.get('/', async (req, res) => {
   });
 });
 
-router.post('/', requireRole('engineer'), upload.single('cover'), async (req, res) => {
+// Engineer: whether another project can be created (the app checks this before showing the form).
+router.get('/quota', requireRole('engineer'), async (req, res) => {
+  const { used, canCreate } = await projectQuota(req.actor.doc);
+  res.json({ used, canCreate });
+});
+
+// Quota is checked before the upload so a rejected request never stores a cover photo.
+router.post('/', requireRole('engineer'), requireProjectQuota, upload.single('cover'), async (req, res) => {
   const data = validate(createSchema, req.body);
   const project = await Project.create({
     ...data,

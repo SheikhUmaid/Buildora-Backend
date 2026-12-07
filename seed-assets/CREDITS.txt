@@ -1,6 +1,6 @@
 Demo seed photos.
 
-From the Buildora Figma design (client-provided):
+From the Biltora Figma design (client-provided):
   design_*.jpg
 
 From Wikimedia Commons (free licenses; attribution below):

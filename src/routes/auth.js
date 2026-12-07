@@ -88,8 +88,8 @@ router.post('/login', loginLimiter, async (req, res) => {
   if (data.role && user.role !== data.role) {
     throw forbidden(
       user.role === 'client'
-        ? 'This is a client account. Please use the Buildora Insight app.'
-        : 'This is a contractor account. Please use the Buildora On-site app.',
+        ? 'This is a client account. Please use the Biltora Insight app.'
+        : 'This is a contractor account. Please use the Biltora On-site app.',
     );
   }
   const actor = { kind: 'user', role: user.role, id: user.id, doc: user };

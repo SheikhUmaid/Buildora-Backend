@@ -27,6 +27,9 @@ const userSchema = new mongoose.Schema(
     avatarUrl: { type: String, default: '' },
     notificationsEnabled: { type: Boolean, default: true },
 
+    // Engineers: unlimited projects until this date (set by a verified Razorpay payment).
+    planExpiresAt: Date,
+
     resetCode: String,
     resetCodeExpires: Date,
   },

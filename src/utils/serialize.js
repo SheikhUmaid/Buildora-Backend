@@ -7,6 +7,7 @@ export function toJsonPlugin(schema) {
     delete ret.passwordHash;
     delete ret.resetCode;
     delete ret.resetCodeExpires;
+    delete ret.planExpiresAt; // billing details are only served by /api/billing (website)
     return ret;
   };
   schema.set('toJSON', { virtuals: true, transform });

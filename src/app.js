@@ -10,13 +10,15 @@ import requestRoutes from './routes/requests.js';
 import laborerRoutes from './routes/laborers.js';
 import { portfolioRouter, engineersRouter } from './routes/portfolio.js';
 import { metaRouter, dashboardRouter, notificationsRouter } from './routes/misc.js';
+import billingRoutes from './routes/billing.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use(cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',') }));
-  app.use(express.json({ limit: '1mb' }));
+  // Keep the raw body so the Razorpay webhook signature can be checked.
+  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
   if (process.env.NODE_ENV !== 'test') app.use(morgan('dev'));
 
   app.use('/uploads', express.static(fileURLToPath(config.uploadDir), { maxAge: '7d', immutable: true }));
@@ -32,6 +34,7 @@ export function createApp() {
   app.use('/api/engineers', engineersRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/notifications', notificationsRouter);
+  app.use('/api/billing', billingRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
