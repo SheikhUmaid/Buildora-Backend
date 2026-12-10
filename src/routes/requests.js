@@ -4,6 +4,7 @@ import { Update, Request, REQUEST_TYPES, REQUEST_STATUSES } from '../models/inde
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { mediaUpload, filesFrom, deleteUploads } from '../middleware/upload.js';
 import { loadProject, assertObjectId } from '../services/access.js';
+import { assertProjectWritable } from '../services/billing.js';
 import { notify } from '../services/notify.js';
 import { validate, toBool, badRequest, forbidden, notFound } from '../utils/http.js';
 
@@ -84,6 +85,7 @@ router.post('/', requireRole('client'), mediaUpload, async (req, res) => {
   try {
     data = validate(createSchema, { ...req.body, updateId: req.body.updateId || undefined });
     project = await loadProject(req.actor, data.projectId);
+    await assertProjectWritable(project);
     if (data.updateId) {
       assertObjectId(data.updateId, 'update id');
       update = await Update.findOne({ _id: data.updateId, project: project._id });
@@ -143,11 +145,12 @@ router.get('/:id', async (req, res) => {
 
 // ---------- Status (engineer) ----------
 
-async function applyStatus(request, status, actor) {
+async function applyStatus(request, status, actor, { notifyClient = true } = {}) {
   if (!status || status === request.status) return false;
   request.status = status;
   request.resolvedAt = status === 'done' ? new Date() : undefined;
   request.seenAt = request.seenAt ?? new Date();
+  if (!notifyClient) return true;
   await notify(request.client, {
     type: 'request.status',
     title: `Your ${TYPE_LABEL[request.type].toLowerCase()} is now ${STATUS_LABEL[status].toLowerCase()}`,
@@ -161,6 +164,7 @@ async function applyStatus(request, status, actor) {
 
 router.patch('/:id/status', requireRole('engineer'), async (req, res) => {
   const request = await loadRequest(req.actor, req.params.id);
+  await assertProjectWritable({ _id: request.project, engineer: request.engineer });
   const { status } = validate(z.object({ status: z.enum(REQUEST_STATUSES) }), req.body);
   await applyStatus(request, status, req.actor);
   await request.save();
@@ -171,6 +175,7 @@ router.patch('/:id/status', requireRole('engineer'), async (req, res) => {
 
 router.post('/:id/replies', async (req, res) => {
   const request = await loadRequest(req.actor, req.params.id);
+  await assertProjectWritable({ _id: request.project, engineer: request.engineer });
   const data = validate(
     z.object({
       message: z.string().trim().min(1, 'Write a reply').max(1000),
@@ -187,16 +192,23 @@ router.post('/:id/replies', async (req, res) => {
 
   if (req.actor.role === 'engineer') {
     // Replying implies the engineer has seen it and is working on it, unless a status is chosen.
-    const statusChanged = await applyStatus(request, data.status ?? (request.status === 'new' ? 'in_progress' : undefined), req.actor);
-    if (!statusChanged) {
-      await notify(request.client, {
-        type: 'request.reply',
-        title: `${req.actor.doc.name} replied`,
-        body: data.message.slice(0, 140),
-        project: request.project,
-        request: request._id,
-      });
-    }
+    // One notification carries both the reply text and any status change.
+    const statusChanged = await applyStatus(
+      request,
+      data.status ?? (request.status === 'new' ? 'in_progress' : undefined),
+      req.actor,
+      { notifyClient: false },
+    );
+    await notify(request.client, {
+      type: 'request.reply',
+      title: statusChanged
+        ? `${req.actor.doc.name} replied · ${STATUS_LABEL[request.status].toLowerCase()}`
+        : `${req.actor.doc.name} replied`,
+      body: data.message.slice(0, 140),
+      project: request.project,
+      update: request.update,
+      request: request._id,
+    });
   } else {
     if (request.status === 'done') request.status = 'new'; // client follow-up reopens it
     await notify(request.engineer, {
@@ -204,6 +216,7 @@ router.post('/:id/replies', async (req, res) => {
       title: `${req.actor.doc.name} replied`,
       body: data.message.slice(0, 140),
       project: request.project,
+      update: request.update,
       request: request._id,
     });
   }

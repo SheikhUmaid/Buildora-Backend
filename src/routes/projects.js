@@ -6,7 +6,7 @@ import { upload, fileUrl, deleteUploads } from '../middleware/upload.js';
 import { loadProject, projectForActor, visibleProjectsFilter, assertObjectId } from '../services/access.js';
 import { notify } from '../services/notify.js';
 import { uniqueInviteCode, openRequestCounts, PUBLIC_USER_FIELDS, CLIENT_FIELDS } from '../services/projects.js';
-import { projectQuota, requireProjectQuota } from '../services/billing.js';
+import { projectQuota, requireProjectQuota, readOnlyProjectIds, assertProjectWritable, isProjectReadOnly } from '../services/billing.js';
 import { validate, toBool, badRequest, notFound, conflict } from '../utils/http.js';
 
 const router = Router();
@@ -51,9 +51,16 @@ router.get('/', async (req, res) => {
   const projects = await populated(Project.find(filter).sort({ status: 1, updatedAt: -1 }));
 
   const clientFilter = req.actor.role === 'client' ? { client: req.actor.doc._id } : {};
-  const counts = await openRequestCounts(projects.map((p) => p._id), clientFilter);
+  const [counts, locked] = await Promise.all([
+    openRequestCounts(projects.map((p) => p._id), clientFilter),
+    readOnlyProjectIds(projects.map((p) => p.engineer._id ?? p.engineer)),
+  ]);
   res.json({
-    projects: projects.map((p) => ({ ...projectForActor(req.actor, p), openRequests: counts[p.id] ?? 0 })),
+    projects: projects.map((p) => ({
+      ...projectForActor(req.actor, p),
+      openRequests: counts[p.id] ?? 0,
+      readOnly: locked.has(p.id),
+    })),
   });
 });
 
@@ -84,6 +91,7 @@ router.post('/join', requireRole('client'), async (req, res) => {
   const project = await Project.findOne({ inviteCode: code });
   if (!project) throw notFound('No project found for that code. Check it with your contractor.');
   if (project.clients.some((c) => c.toString() === req.actor.id)) throw conflict('You have already joined this project');
+  await assertProjectWritable(project);
   project.clients.push(req.actor.doc._id);
   await project.save();
   await notify(project.engineer, {
@@ -102,18 +110,26 @@ router.get('/:id', async (req, res) => {
   const project = await populated(Project.findById(base._id));
   const requestFilter = { project: project._id, status: { $ne: 'done' } };
   if (req.actor.role === 'client') requestFilter.client = req.actor.doc._id;
-  const [openRequests, latestUpdate] = await Promise.all([
+  const [openRequests, latestUpdate, readOnly] = await Promise.all([
     req.actor.role === 'laborer' ? 0 : Request.countDocuments(requestFilter),
     Update.findOne({ project: project._id }).sort({ date: -1, createdAt: -1 }),
+    isProjectReadOnly(project),
   ]);
   res.json({
-    project: { ...projectForActor(req.actor, project), openRequests },
+    project: { ...projectForActor(req.actor, project), openRequests, readOnly },
     latestUpdate: latestUpdate?.toJSON() ?? null,
   });
 });
 
 router.patch('/:id', upload.single('cover'), async (req, res) => {
-  const project = await loadProject(req.actor, req.params.id, { owner: true });
+  let project;
+  try {
+    project = await loadProject(req.actor, req.params.id, { owner: true });
+    await assertProjectWritable(project);
+  } catch (err) {
+    if (req.file) deleteUploads([fileUrl(req.file)]);
+    throw err;
+  }
   const data = validate(updateSchema, req.body);
   for (const [k, v] of Object.entries(data)) {
     if (v !== undefined) project[k] = v;
@@ -143,6 +159,7 @@ router.delete('/:id', async (req, res) => {
 
 router.patch('/:id/status', async (req, res) => {
   const project = await loadProject(req.actor, req.params.id, { owner: true });
+  await assertProjectWritable(project);
   const { status } = validate(z.object({ status: z.enum(PROJECT_STATUSES) }), req.body);
   project.status = status;
   if (status === 'completed') {
@@ -164,6 +181,7 @@ router.patch('/:id/status', async (req, res) => {
 
 router.patch('/:id/progress', async (req, res) => {
   const project = await loadProject(req.actor, req.params.id, { owner: true });
+  await assertProjectWritable(project);
   const { progress } = validate(z.object({ progress: z.coerce.number().int().min(0).max(100) }), req.body);
   project.progress = progress;
   await project.save();
@@ -174,6 +192,7 @@ router.patch('/:id/progress', async (req, res) => {
 
 router.post('/:id/invite-code', async (req, res) => {
   const project = await loadProject(req.actor, req.params.id, { owner: true });
+  await assertProjectWritable(project);
   project.inviteCode = await uniqueInviteCode();
   await project.save();
   res.json({ inviteCode: project.inviteCode });
@@ -199,6 +218,7 @@ router.post('/:id/leave', requireRole('client'), async (req, res) => {
 router.post('/:id/feedback', requireRole('client'), async (req, res) => {
   const project = await loadProject(req.actor, req.params.id);
   if (project.status !== 'completed') throw badRequest('You can leave a review once the project is completed');
+  await assertProjectWritable(project);
   const data = validate(
     z.object({ rating: z.coerce.number().int().min(1).max(5), text: z.string().trim().max(600).optional().default('') }),
     req.body,

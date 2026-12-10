@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { Payment, User } from '../models/index.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { planActive, projectQuota, markOrderPaid } from '../services/billing.js';
+import { planActive, projectQuota, markOrderPaid, readOnlyProjectIds } from '../services/billing.js';
 import { createOrder, razorpayConfigured, verifyPaymentSignature, verifyWebhookSignature } from '../services/razorpay.js';
 import { validate, badRequest, notFound } from '../utils/http.js';
 
@@ -12,7 +12,7 @@ const router = Router();
 const { planPricePaise, planDays, currency } = config.billing;
 
 async function statusJson(user) {
-  const quota = await projectQuota(user);
+  const [quota, locked] = await Promise.all([projectQuota(user), readOnlyProjectIds([user._id])]);
   return {
     plan: {
       active: planActive(user),
@@ -21,7 +21,7 @@ async function statusJson(user) {
       currency,
       days: planDays,
     },
-    projects: { used: quota.used, freeLimit: quota.freeLimit, canCreate: quota.canCreate },
+    projects: { used: quota.used, freeLimit: quota.freeLimit, canCreate: quota.canCreate, readOnly: locked.size },
     paymentsEnabled: razorpayConfigured(),
   };
 }

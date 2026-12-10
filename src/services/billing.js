@@ -13,6 +13,52 @@ export async function projectQuota(user) {
   return { used, freeLimit: freeProjects, unlimited: active, canCreate: active || used < freeProjects };
 }
 
+// ---------- Read-only projects after the plan ends ----------
+//
+// Without an active plan an engineer keeps `freeProjects` fully usable projects; the rest are
+// read-only (viewable, deletable, but nothing new can be added) until the plan is renewed.
+// The ones that stay usable: ongoing work first, then on hold, then completed; newest first.
+
+const STATUS_RANK = { in_progress: 0, on_hold: 1, completed: 2 };
+
+function byKeepPriority(a, b) {
+  const r = (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9);
+  return r || b.createdAt - a.createdAt;
+}
+
+/** Ids (strings) of read-only projects for the given engineers. */
+export async function readOnlyProjectIds(engineerIds) {
+  const ids = [...new Set(engineerIds.map(String))];
+  if (!ids.length) return new Set();
+  const lapsed = (await User.find({ _id: { $in: ids } }).select('planExpiresAt'))
+    .filter((u) => !planActive(u))
+    .map((u) => u._id);
+  if (!lapsed.length) return new Set();
+  const projects = await Project.find({ engineer: { $in: lapsed } }).select('engineer status createdAt');
+  const byEngineer = new Map();
+  for (const p of projects) {
+    const k = p.engineer.toString();
+    if (!byEngineer.has(k)) byEngineer.set(k, []);
+    byEngineer.get(k).push(p);
+  }
+  const locked = new Set();
+  for (const list of byEngineer.values()) {
+    list.sort(byKeepPriority).slice(freeProjects).forEach((p) => locked.add(p._id.toString()));
+  }
+  return locked;
+}
+
+export async function isProjectReadOnly(project) {
+  return (await readOnlyProjectIds([project.engineer._id ?? project.engineer])).has(project._id.toString());
+}
+
+/** Throw if nothing may be added to or changed in this project right now. Neutral wording for the apps. */
+export async function assertProjectWritable(project) {
+  if (await isProjectReadOnly(project)) {
+    throw new HttpError(403, 'This project is read-only right now.', { code: 'PROJECT_READ_ONLY' });
+  }
+}
+
 /**
  * Middleware for project creation. The message is deliberately neutral: the mobile app
  * shows it as-is and must not mention payments.

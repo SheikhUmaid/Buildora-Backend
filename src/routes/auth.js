@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { User, Laborer, Project, Update, Request, Notification } from '../models/index.js';
+import { User, Laborer, Project, Update, Request, Notification, Device } from '../models/index.js';
 import { authenticate, signToken } from '../middleware/auth.js';
 import { deleteUploads } from '../middleware/upload.js';
 import { validate, badRequest, unauthorized, forbidden, conflict } from '../utils/http.js';
@@ -207,7 +207,7 @@ router.delete('/me', authenticate, async (req, res) => {
       Request.deleteMany({ client: user._id }),
     ]);
   }
-  await Notification.deleteMany({ user: user._id });
+  await Promise.all([Notification.deleteMany({ user: user._id }), Device.deleteMany({ user: user._id })]);
   await user.deleteOne();
   res.json({ message: 'Account deleted' });
 });

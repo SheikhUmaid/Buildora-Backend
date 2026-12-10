@@ -5,6 +5,7 @@ const notificationSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     // update.new | request.new | request.reply | request.status | project.status | project.joined
+    // | project.feedback | account.plan
     type: { type: String, required: true },
     title: { type: String, required: true },
     body: { type: String, default: '' },

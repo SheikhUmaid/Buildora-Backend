@@ -12,6 +12,7 @@ const router = Router();
 // Mounted at /api, so only guard this router's own paths (not every /api/* request passing through).
 router.use(['/updates', '/projects/:projectId/updates'], authenticate);
 
+import { assertProjectWritable } from '../services/billing.js';
 const laborerRow = z.object({ trade: z.string().trim().min(1).max(40), count: z.coerce.number().int().min(0).max(999) });
 
 const updateBody = z.object({
@@ -117,6 +118,7 @@ router.post('/projects/:projectId/updates', mediaUpload, async (req, res) => {
 
   let data;
   try {
+    await assertProjectWritable(project);
     data = parseBody(req.body);
     if (!photos.length && !data.note && !voiceNoteUrl) throw badRequest('Add at least one photo, a note or a voice note');
   } catch (err) {
@@ -147,10 +149,15 @@ router.post('/projects/:projectId/updates', mediaUpload, async (req, res) => {
   await project.save();
   await refreshProjectStats(project._id);
 
+  const summary = update.note
+    ? update.note.slice(0, 120)
+    : photos.length
+      ? `${photos.length} new photo${photos.length === 1 ? '' : 's'}`
+      : 'New voice note from site';
   await notify(project.clients, {
     type: 'update.new',
     title: `New update on ${project.name}`,
-    body: update.note ? update.note.slice(0, 120) : `${photos.length} new photo${photos.length === 1 ? '' : 's'}`,
+    body: summary,
     project: project._id,
     update: update._id,
   });
@@ -158,7 +165,7 @@ router.post('/projects/:projectId/updates', mediaUpload, async (req, res) => {
     await notify(project.engineer, {
       type: 'update.new',
       title: `${req.actor.doc.name} posted on ${project.name}`,
-      body: update.note.slice(0, 120),
+      body: summary,
       project: project._id,
       update: update._id,
     });
@@ -208,6 +215,7 @@ router.patch('/updates/:id', mediaUpload, async (req, res) => {
   try {
     ctx = await loadUpdate(req.actor, req.params.id);
     if (!canEdit(req.actor, ctx.update, ctx.project)) throw forbidden('You can only edit your own posts');
+    await assertProjectWritable(ctx.project);
     data = parseBody(req.body);
   } catch (err) {
     deleteUploads([...newPhotos, newVoice]);

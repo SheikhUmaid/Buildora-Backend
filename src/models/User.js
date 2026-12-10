@@ -29,6 +29,9 @@ const userSchema = new mongoose.Schema(
 
     // Engineers: unlimited projects until this date (set by a verified Razorpay payment).
     planExpiresAt: Date,
+    // The planExpiresAt each plan notice was last sent for, so every notice goes out once per period.
+    planReminderFor: Date,
+    planEndedNoticeFor: Date,
 
     resetCode: String,
     resetCodeExpires: Date,

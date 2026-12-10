@@ -1,8 +1,9 @@
 import { Router } from 'express';
-import { Project, Update, Request, Notification, WORK_TYPES, TRADES, PROJECT_STATUSES, REQUEST_TYPES } from '../models/index.js';
+import { z } from 'zod';
+import { Project, Update, Request, Notification, Device, WORK_TYPES, TRADES, PROJECT_STATUSES, REQUEST_TYPES } from '../models/index.js';
 import { authenticate } from '../middleware/auth.js';
 import { visibleProjectsFilter, assertObjectId } from '../services/access.js';
-import { forbidden, startOfDay } from '../utils/http.js';
+import { forbidden, startOfDay, validate } from '../utils/http.js';
 
 // ---------- Meta: option lists shared by both apps ----------
 
@@ -65,6 +66,30 @@ notificationsRouter.get('/', async (req, res) => {
     Notification.countDocuments({ user: req.actor.doc._id, read: false }),
   ]);
   res.json({ notifications: items.map((n) => n.toJSON()), unread });
+});
+
+// Push: the app registers its Firebase token after login and removes it on logout.
+const deviceSchema = z.object({
+  // Firebase Installation ID (FID) from the app; legacy FCM tokens are longer but also accepted.
+  token: z.string().trim().min(10, 'Invalid device token').max(4096),
+  platform: z.enum(['android', 'ios', 'other']).optional().default('other'),
+});
+
+notificationsRouter.post('/devices', async (req, res) => {
+  const { token, platform } = validate(deviceSchema, req.body);
+  // Upsert by token: if someone else used this phone before, it now belongs to this account.
+  await Device.updateOne(
+    { token },
+    { $set: { user: req.actor.doc._id, app: req.actor.role, platform, lastSeenAt: new Date() } },
+    { upsert: true },
+  );
+  res.status(201).json({ ok: true });
+});
+
+notificationsRouter.delete('/devices', async (req, res) => {
+  const { token } = validate(deviceSchema.pick({ token: true }), req.body);
+  await Device.deleteOne({ token, user: req.actor.doc._id });
+  res.json({ ok: true });
 });
 
 notificationsRouter.post('/read-all', async (req, res) => {
